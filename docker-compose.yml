@@ -1,0 +1,65 @@
+# version attribute removed (obsolete in Compose v2)
+
+services:
+  # ── PostgreSQL ─────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: smartrecon_postgres
+    environment:
+      POSTGRES_DB:       smartrecon
+      POSTGRES_USER:     smartrecon
+      POSTGRES_PASSWORD: smartrecon123
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # No host port mapping: backend reaches postgres via Docker network (container name)
+    # Avoids conflict with any local postgres on port 5432
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartrecon -d smartrecon"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ── ASP.NET Core API ───────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: smartrecon_backend
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS:        http://+:5000
+      ConnectionStrings__DefaultConnection: >
+        Host=postgres;Port=5432;Database=smartrecon;Username=smartrecon;Password=smartrecon123
+      ExternalApis__DummyJson:  https://dummyjson.com/
+      ExternalApis__FakeStore:  https://fakestoreapi.com/
+      Cors__Origins:            http://localhost:80,http://frontend
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:5000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── React + Nginx ──────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    container_name: smartrecon_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
